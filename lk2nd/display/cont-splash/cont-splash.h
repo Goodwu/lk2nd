@@ -6,6 +6,9 @@ struct fbcon_config;
 
 bool mdp_read_dma_config(struct fbcon_config *fb);
 bool mdp_read_pipe_config(struct fbcon_config *fb);
+#if LK2ND_BULLHEAD_DUALBOOT
+bool bullhead_setup_menu_display(void);
+#endif
 bool mdp_setup_refresh(struct fbcon_config *fb);
 void mdp_enable_autorefresh(struct fbcon_config *fb);
 void mdp_set_rgb565(struct fbcon_config *fb);

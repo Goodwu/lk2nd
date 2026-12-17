@@ -31,6 +31,9 @@
 struct mdp_pipe {
 	const char *name;
 	uint32_t base;
+#if LK2ND_BULLHEAD_DUALBOOT && MDP5
+	uint32_t layer_mask;
+#endif
 };
 
 static const struct mdp_pipe mdp_pipes[] = {
@@ -43,14 +46,23 @@ static const struct mdp_pipe mdp_pipes[] = {
 	{
 		.name = "VIG_0",
 		.base = MDP_VP_0_VIG_0_BASE,
+#if LK2ND_BULLHEAD_DUALBOOT
+		.layer_mask = 7u << 0,
+#endif
 	},
 	{
 		.name = "RGB_0",
 		.base = MDP_VP_0_RGB_0_BASE,
+#if LK2ND_BULLHEAD_DUALBOOT
+		.layer_mask = 7u << 9,
+#endif
 	},
 	{
 		.name = "DMA_0",
 		.base = MDP_VP_0_DMA_0_BASE,
+#if LK2ND_BULLHEAD_DUALBOOT
+		.layer_mask = 7u << 18,
+#endif
 	},
 #endif
 };
@@ -59,8 +71,19 @@ static const struct mdp_pipe *mdp_find_pipe(struct fbcon_config *fb)
 {
 	const struct mdp_pipe *pipe = mdp_pipes;
 	const struct mdp_pipe *pipe_end = pipe + ARRAY_SIZE(mdp_pipes);
+#if LK2ND_BULLHEAD_DUALBOOT && MDP5
+	/* A programmed address alone does not mean the pipe is scanned out. */
+	uint32_t layer = readl(MDP_CTL_0_BASE + CTL_LAYER_0);
+
+	if (!layer || !readl(MDP_DISP_INTF_SEL))
+		return NULL;
+#endif
 
 	for (; pipe < pipe_end; pipe++) {
+#if LK2ND_BULLHEAD_DUALBOOT && MDP5
+		if (!(layer & pipe->layer_mask))
+			continue;
+#endif
 		fb->base = (void *)readl(pipe->base + PIPE_SRC0_ADDR);
 		if (fb->base)
 			return pipe;
@@ -100,6 +123,11 @@ bool mdp_read_pipe_config(struct fbcon_config *fb)
 		format, bpp
 	);
 
+#if LK2ND_BULLHEAD_DUALBOOT
+	/* fbcon needs one packed plane with each row exactly width * bpp bytes. */
+	if (bpp < 2 || stride > 0xffffu || stride != MDP_X(img_size) * bpp)
+		return false;
+#endif
 	fb->width = MDP_X(img_size);
 	fb->height = MDP_Y(img_size);
 	fb->stride = stride / bpp;

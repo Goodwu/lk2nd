@@ -35,6 +35,7 @@
 #include <platform/interrupts.h>
 #include <malloc.h>
 #include <platform.h>
+#include <platform/timer.h>
 
 #define PMIC_ARB_V2 0x20010000
 #define CHNL_IDX(sid, pid) ((sid << 8) | pid)
@@ -286,12 +287,21 @@ unsigned int pmic_arb_read_cmd(struct pmic_arb_cmd *cmd,
 		writel(val, PMIC_ARB_CHNLn_CMD0(pmic_arb_chnl_num));
 #endif
 
-	/* Wait till CMD DONE status */
+	/* Wait till CMD DONE status. A Bullhead menu read must be bounded. */
 #if SPMI_CORE_V2
-		while (!(val = readl(PMIC_ARB_OBS_CHNLn_STATUS(pmic_arb_chnl_num))));
+	uintptr_t status = PMIC_ARB_OBS_CHNLn_STATUS(pmic_arb_chnl_num);
 #else
-		while (!(val = readl(PMIC_ARB_CHNLn_STATUS(pmic_arb_chnl_num))));
+	uintptr_t status = PMIC_ARB_CHNLn_STATUS(pmic_arb_chnl_num);
 #endif
+	for (unsigned polls = 0; !(val = readl(status)); polls++) {
+		if (IS_ENABLED(LK2ND_BULLHEAD_DUALBOOT)) {
+			if (polls == 999) {
+				dprintf(CRITICAL, "SPMI read timed out\n");
+				return 1u << PMIC_ARB_CMD_FAILURE;
+			}
+			udelay(1);
+		}
+	}
 
 	/* Check for errors */
 	error = val ^ (1 << PMIC_ARB_CMD_DONE);

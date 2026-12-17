@@ -65,8 +65,12 @@ static inline void fastboot_register_commands(void)
 	for (func = &__fastboot_init_start; func < &__fastboot_init_end; ++func)
 		(*func)();
 }
+#if LK2ND_BULLHEAD_DUALBOOT
+#define FASTBOOT_INIT(func)
+#else
 #define FASTBOOT_INIT(func) static void (*_fastboot_init_##func)(void) \
 	__SECTION(".fastboot_init") __USED = (func)
+#endif
 #define FASTBOOT_REGISTER(prefix, handlefunc) \
 	static void _register_##handlefunc(void) { fastboot_register(prefix, handlefunc); } \
 	FASTBOOT_INIT(_register_##handlefunc)

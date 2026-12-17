@@ -83,7 +83,10 @@ static void lk2nd_keys_publish(void)
 				lk2nd_keys_pressed(published_keys[i]));
 	}
 }
+/* The Bullhead prompt must precede the first key sample. */
+#if !LK2ND_BULLHEAD_DUALBOOT
 LK2ND_INIT(lk2nd_keys_publish);
+#endif
 
 static int lk2nd_keys_init(const void *dtb, int node)
 {

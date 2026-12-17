@@ -135,7 +135,8 @@ unsigned int partition_read_table(void)
 
 	/* Scan of multislot support */
 	/* TODO: Move this to mmc_boot_read_gpt() */
-	partition_scan_for_multislot();
+	if (!IS_ENABLED(LK2ND_BULLHEAD_DUALBOOT))
+		partition_scan_for_multislot();
 
 	return 0;
 }

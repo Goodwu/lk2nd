@@ -1716,7 +1716,7 @@ static uint32_t mmc_card_init(struct mmc_device *dev)
 
 	card->block_size = MMC_BLK_SZ;
 
-	if (MMC_CARD_MMC(card)) {
+	if (!IS_ENABLED(LK2ND_BULLHEAD_DUALBOOT) && MMC_CARD_MMC(card)) {
 		/* Enable RST_n_FUNCTION */
 		if (!card->ext_csd[MMC_EXT_CSD_RST_N_FUNC])
 		{
@@ -1875,7 +1875,7 @@ static uint32_t mmc_stop_command(struct mmc_device *dev)
 /*
  * Function: mmc sdhci read
  * Arg     : mmc device structure, block address, number of blocks & destination
- * Return  : 0 on Success, non zero on success
+ * Return  : 0 on success, nonzero on error
  * Flow    : Fill in the command structure & send the command
  */
 uint32_t mmc_sdhci_read(struct mmc_device *dev, void *dest,
@@ -1928,10 +1928,11 @@ uint32_t mmc_sdhci_read(struct mmc_device *dev, void *dest,
 	/* send command */
 	mmc_ret = sdhci_send_command(&dev->host, &cmd);
 
-	/* For multi block read failures send stop command */
-	if (mmc_ret && num_blocks > 1)
-	{
-		return mmc_stop_command(dev);
+	if (mmc_ret) {
+		/* Stop an interrupted multi-block transfer and keep the read error. */
+		if (num_blocks > 1)
+			mmc_stop_command(dev);
+		return mmc_ret;
 	}
 
 	/*
