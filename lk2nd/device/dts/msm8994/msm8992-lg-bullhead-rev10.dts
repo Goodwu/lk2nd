@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "msm8992-lg-bullhead.dts"
+
+/ {
+	qcom,board-id = <0x0a64 0>;
+};
