@@ -88,6 +88,9 @@ $ make TOOLCHAIN_PREFIX=arm-none-eabi- lk2nd-msmXXXX
 
 See [building.md](Documentation/building.md) for more info.
 
+This branch also contains an Android/Linux dual-boot loader for the LG Nexus 5X
+(Bullhead), see [Documentation/bullhead-dualboot.md](Documentation/bullhead-dualboot.md).
+
 ## Contact
 Ask on [`#lk2nd:postmarketos.org`](https://matrix.to/#/#lk2nd:postmarketos.org) (`#lk2nd` on [irc.oftc.net](https://www.oftc.net/)).
 
