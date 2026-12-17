@@ -67,11 +67,9 @@ static void *zlib_alloc(voidpf qpaque, uInt items, size_t size)
  * pos - position of the end of gzip file
  * out_len - the length of decompressed data
  */
-int decompress(unsigned char *in_buf, unsigned int in_len,
-		       unsigned char *out_buf,
-		       unsigned int out_buf_len,
-		       unsigned int *pos,
-		       unsigned int *out_len) {
+static int decompress_stream(unsigned char *in_buf, unsigned int in_len,
+			     unsigned char *out_buf, unsigned int out_buf_len,
+			     unsigned int *pos, unsigned int *out_len, int bounded) {
 	struct z_stream_s *stream;
 	int rc = -1;
 	int i;
@@ -98,9 +96,17 @@ int decompress(unsigned char *in_buf, unsigned int in_len,
 
 	/* skip over gzip header */
 	stream->next_in = in_buf + GZIP_HEADER_LEN;
-	stream->avail_in = out_buf_len - GZIP_HEADER_LEN;
+	stream->avail_in = (bounded ? in_len : out_buf_len) - GZIP_HEADER_LEN;
 	/* skip over asciz filename */
-	if (in_buf[3] & 0x8) {
+	if ((in_buf[3] & 0x8) && bounded) {
+		for (i = 0; i < GZIP_FILENAME_LIMIT && stream->avail_in; i++) {
+			stream->avail_in--;
+			if (!*stream->next_in++)
+				break;
+		}
+		if (i == GZIP_FILENAME_LIMIT || !stream->avail_in)
+			goto gunzip_end;
+	} else if (in_buf[3] & 0x8) {
 		for (i = 0; i < GZIP_FILENAME_LIMIT && *stream->next_in++; i++) {
 			if (stream->avail_in == 0) {
 				dprintf(INFO, "header error\n");
@@ -119,8 +125,8 @@ int decompress(unsigned char *in_buf, unsigned int in_len,
 	rc = inflate(stream, 0);
 	/* Z_STREAM_END is "we unpacked it all" */
 	if (rc == Z_STREAM_END) {
-		rc = 0;
-	} else if (rc != Z_OK) {
+		rc = bounded && stream->avail_in < 8 ? -1 : 0;
+	} else if (bounded || rc != Z_OK) {
 		dprintf(INFO, "uncompression error \n");
 		rc = -1;
 	}
@@ -137,6 +143,22 @@ gunzip_end:
 	free(stream);
 	return rc; /* returns 0 if decompressed successful */
 }
+
+int decompress(unsigned char *in_buf, unsigned int in_len,
+	       unsigned char *out_buf, unsigned int out_buf_len,
+	       unsigned int *pos, unsigned int *out_len)
+{
+	return decompress_stream(in_buf, in_len, out_buf, out_buf_len, pos, out_len, 0);
+}
+
+#if LK2ND_BULLHEAD_DUALBOOT
+int decompress_bounded(unsigned char *in_buf, unsigned int in_len,
+		       unsigned char *out_buf, unsigned int out_buf_len,
+		       unsigned int *pos, unsigned int *out_len)
+{
+	return decompress_stream(in_buf, in_len, out_buf, out_buf_len, pos, out_len, 1);
+}
+#endif
 
 /* check if the input "buf" file was a gzip package.
  * Return true if the input "buf" is a gzip package.

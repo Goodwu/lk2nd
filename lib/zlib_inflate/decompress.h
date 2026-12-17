@@ -32,4 +32,9 @@
 int is_gzip_package(unsigned char *, unsigned int);
 
 int decompress(unsigned char *, unsigned int, unsigned char *, unsigned int, unsigned int *, unsigned int *);
+#if LK2ND_BULLHEAD_DUALBOOT
+int decompress_bounded(unsigned char *in_buf, unsigned int in_len,
+		       unsigned char *out_buf, unsigned int out_buf_len,
+		       unsigned int *pos, unsigned int *out_len);
+#endif
 #endif /* __PLATFORM_MSM_SHARED_DECOMPRESS_H */
