@@ -11,9 +11,12 @@ OBJS += \
 	$(LOCAL_DIR)/match.o \
 	$(LOCAL_DIR)/parse-cmdline.o \
 	$(LOCAL_DIR)/parse-tags.o \
-	$(LOCAL_DIR)/partition.o \
 	$(LOCAL_DIR)/samsung-muic-reset.o \
 	$(if $(filter %/mdss_spi.o, $(OBJS)), $(LOCAL_DIR)/spi-display.o) \
+
+ifneq ($(LK2ND_BULLHEAD_DUALBOOT),1)
+OBJS += $(LOCAL_DIR)/partition.o
+endif
 
 ifneq ($(LK2ND_PARTITION_SIZE),)
 DEFINES += \

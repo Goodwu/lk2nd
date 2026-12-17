@@ -11,6 +11,12 @@ OBJS += \
 	$(LOCAL_DIR)/fastboot.o \
 	$(LOCAL_DIR)/recovery.o
 
+ifeq ($(LK2ND_BULLHEAD_DUALBOOT),1)
+OBJS += $(LOCAL_DIR)/bullhead-selector.o \
+	$(LOCAL_DIR)/bullhead-menu.o \
+	$(LOCAL_DIR)/bullhead-menu-hw.o
+endif
+
 ifeq ($(ABOOT_STANDALONE), 1)
 DEFINES += ABOOT_STANDALONE=1
 OBJS := $(filter-out $(LOCAL_DIR)/recovery.o, $(OBJS))

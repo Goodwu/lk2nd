@@ -84,6 +84,10 @@
 #include "boot.h"
 #include "bootimg.h"
 #include "fastboot.h"
+#if LK2ND_BULLHEAD_DUALBOOT
+#include "bullhead-selector.h"
+#include "bullhead-menu.h"
+#endif
 #include "sparse_format.h"
 #include "meta_format.h"
 #include "mmc.h"
@@ -1281,7 +1285,7 @@ tags_done:
 #endif
 
 	/* Turn off splash screen if enabled */
-#if DISPLAY_SPLASH_SCREEN
+#if DISPLAY_SPLASH_SCREEN && !LK2ND_BULLHEAD_DUALBOOT
 	target_display_shutdown();
 #endif
 
@@ -1576,14 +1580,24 @@ void get_recovery_dtbo_info(uint32_t *dtbo_size, void **dtbo_buf)
 	return;
 }
 
+#if LK2ND_BULLHEAD_DUALBOOT
+#if VERIFIED_BOOT || VERIFIED_BOOT_2
+#error Bullhead staged Linux boot requires the standalone scratch layout
+#endif
+static int boot_linux_from_mmc_image(struct boot_region *region,
+				     const struct boot_result *selected)
+#else
 int boot_linux_from_mmc(void)
+#endif
 {
 	boot_img_hdr *hdr = (void*) buf;
-	boot_img_hdr *uhdr;
 	unsigned offset = 0;
+#if !LK2ND_BULLHEAD_DUALBOOT
+	boot_img_hdr *uhdr;
 	int rcode;
 	unsigned long long ptn = 0;
 	int index = INVALID_PTN;
+#endif
 
 	unsigned char *image_addr = 0;
 	unsigned kernel_actual;
@@ -1611,7 +1625,9 @@ int boot_linux_from_mmc(void)
 	void *vbmeta_image_buf = NULL;
 	uint32_t vbmeta_image_sz = 0;
 #endif
+#if !LK2ND_BULLHEAD_DUALBOOT
 	char *ptn_name = NULL;
+#endif
 #if DEVICE_TREE
 	void * image_buf = NULL;
 	unsigned int dtb_size = 0;
@@ -1626,6 +1642,11 @@ int boot_linux_from_mmc(void)
 	struct kernel64_hdr *kptr = NULL;
 	int current_active_slot = INVALID;
 
+#if LK2ND_BULLHEAD_DUALBOOT
+	image_size = selected->length;
+#define READ_BOOT_IMAGE(dst, length) boot_image_read(region, selected, offset, (dst), (length))
+#else
+#define READ_BOOT_IMAGE(dst, length) mmc_read(ptn + offset, (dst), (length))
 	if (!IS_ENABLED(ABOOT_STANDALONE) && check_format_bit())
 		boot_into_recovery = 1;
 
@@ -1666,8 +1687,14 @@ int boot_linux_from_mmc(void)
 
 	/* Set Lun for boot & recovery partitions */
 	mmc_set_lun(partition_get_lun(index));
+#endif
 
-	if (mmc_read(ptn + offset, (uint32_t *) buf, page_size)) {
+#if LK2ND_BULLHEAD_DUALBOOT
+	if (selected->loaded)
+		memcpy(buf, selected->loaded, page_size);
+	else
+#endif
+	if (READ_BOOT_IMAGE((uint32_t *)buf, page_size)) {
 		dprintf(CRITICAL, "ERROR: Cannot read boot image header\n");
                 return -1;
 	}
@@ -1677,6 +1704,10 @@ int boot_linux_from_mmc(void)
                 return ERR_INVALID_BOOT_MAGIC;
 	}
 
+#if LK2ND_BULLHEAD_DUALBOOT
+	if (hdr->page_size != page_size)
+		return -1;
+#endif
 	if (hdr->page_size && (hdr->page_size != page_size)) {
 
 		if (hdr->page_size > BOOT_IMG_MAX_PAGE_SIZE) {
@@ -1687,6 +1718,18 @@ int boot_linux_from_mmc(void)
 		page_mask = page_size - 1;
 	}
 
+#if LK2ND_BULLHEAD_DUALBOOT
+	/* The loader reads the header again after selection. */
+	if (!hdr->kernel_size || hdr->kernel_size > image_size ||
+	    hdr->ramdisk_size > image_size || hdr->second_size > image_size ||
+#if OSVERSION_IN_BOOTIMAGE
+	    hdr->header_version != BOOT_HEADER_VERSION_ZERO)
+#else
+	    hdr->dt_size != 0)
+#endif
+		return -1;
+#endif
+
 	kernel_actual  = ROUND_TO_PAGE(hdr->kernel_size,  page_mask);
 	ramdisk_actual = ROUND_TO_PAGE(hdr->ramdisk_size, page_mask);
 	second_actual  = ROUND_TO_PAGE(hdr->second_size, page_mask);
@@ -1696,7 +1739,12 @@ int boot_linux_from_mmc(void)
 	/* Create hole in start of image for VB salt to copy */
 	image_addr += SALT_BUFF_OFFSET;
 #endif
-	memcpy(image_addr, (void *)buf, page_size);
+#if LK2ND_BULLHEAD_DUALBOOT
+	if (selected->loaded && selected->loaded != image_addr)
+		return -1;
+	if (!selected->loaded)
+#endif
+		memcpy(image_addr, (void *)buf, page_size);
 
 	/* ensure commandline is terminated */
         hdr->cmdline[BOOT_ARGS_SIZE-1] = 0;
@@ -1858,7 +1906,11 @@ int boot_linux_from_mmc(void)
 	}
 	offset = page_size;
 	/* Read image without signature and header*/
-	if (mmc_read(ptn + offset, (void *)(image_addr + offset), imagesize_actual - page_size))
+	if (
+#if LK2ND_BULLHEAD_DUALBOOT
+	    !selected->loaded &&
+#endif
+	    READ_BOOT_IMAGE((void *)(image_addr + offset), imagesize_actual - page_size))
 	{
 		dprintf(CRITICAL, "ERROR: Cannot read boot image\n");
 		return -1;
@@ -1894,7 +1946,7 @@ int boot_linux_from_mmc(void)
 		}
 
 		/* Read signature */
-		if(mmc_read(ptn + offset, (void *)(image_addr + offset), page_size))
+		if(READ_BOOT_IMAGE((void *)(image_addr + offset), page_size))
 		{
 			dprintf(CRITICAL, "ERROR: Cannot read boot image signature\n");
 			return -1;
@@ -1952,7 +2004,8 @@ int boot_linux_from_mmc(void)
 	 * We would never reach this point if device is in fastboot mode, even if we did
 	 * that means we are in test mode, so execute kernel authentication part for the
 	 * tests */
-	if((target_use_signed_kernel() && (!device.is_unlocked)) || is_test_mode_enabled())
+	if (!IS_ENABLED(LK2ND_BULLHEAD_DUALBOOT) &&
+	    ((target_use_signed_kernel() && !device.is_unlocked) || is_test_mode_enabled()))
 	{
 		offset = imagesize_actual;
 		if (check_aboot_addr_range_overlap((uintptr_t)image_addr + offset, page_size))
@@ -1962,7 +2015,7 @@ int boot_linux_from_mmc(void)
 		}
 
 		/* Read signature */
-		if(mmc_read(ptn + offset, (void *)(image_addr + offset), page_size))
+		if(READ_BOOT_IMAGE((void *)(image_addr + offset), page_size))
 		{
 			dprintf(CRITICAL, "ERROR: Cannot read boot image signature\n");
 			return -1;
@@ -2027,27 +2080,54 @@ int boot_linux_from_mmc(void)
 	 */
 	if (is_gzip_package((unsigned char *)(image_addr + page_size), hdr->kernel_size))
 	{
-		out_addr = (unsigned char *)(image_addr + imagesize_actual + page_size);
-		out_avai_len = target_get_max_flash_size() - imagesize_actual - page_size;
+		unsigned input_span = imagesize_actual;
+#if LK2ND_BULLHEAD_DUALBOOT
+		if (selected->loaded)
+			input_span = selected->length;
+#endif
+		out_addr = image_addr + input_span + page_size;
+		out_avai_len = target_get_max_flash_size() - input_span - page_size;
 #if VERIFIED_BOOT_2
 		if (dtbo_image_sz)
 			out_avai_len -= DTBO_IMG_BUF;
 #endif
 		dprintf(INFO, "decompressing kernel image: start\n");
-		rc = decompress((unsigned char *)(image_addr + page_size),
-				hdr->kernel_size, out_addr, out_avai_len,
-				&dtb_offset, &out_len);
+#if LK2ND_BULLHEAD_DUALBOOT
+		if (selected->loaded)
+			rc = decompress_bounded(image_addr + page_size, hdr->kernel_size,
+						out_addr, out_avai_len, &dtb_offset, &out_len);
+		else
+#endif
+			rc = decompress(image_addr + page_size, hdr->kernel_size, out_addr,
+					out_avai_len, &dtb_offset, &out_len);
 		if (rc)
 		{
 			dprintf(CRITICAL, "decompressing kernel image failed!!!\n");
+			if (IS_ENABLED(LK2ND_BULLHEAD_DUALBOOT))
+				return -1;
 			ASSERT(0);
 		}
 
+#if LK2ND_BULLHEAD_DUALBOOT
+		if (selected->loaded) {
+			unsigned padded = ROUND_TO_PAGE(out_len, page_mask);
+
+			if (out_len < sizeof(*kptr) || padded > out_avai_len)
+				return -1;
+			memset(out_addr + out_len, 0, padded - out_len);
+		}
+#endif
 		dprintf(INFO, "decompressing kernel image: done\n");
 		kptr = (struct kernel64_hdr *)out_addr;
 		kernel_start_addr = out_addr;
 		kernel_size = out_len;
 	} else {
+#if LK2ND_BULLHEAD_DUALBOOT
+		if (selected->loaded && (hdr->kernel_size < sizeof(*kptr) ||
+		    !memcmp(image_addr + page_size, PATCHED_KERNEL_MAGIC,
+			    sizeof(PATCHED_KERNEL_MAGIC) - 1)))
+			return -1;
+#endif
 		dprintf(INFO, "Uncpmpressed kernel in use\n");
 		if (!strncmp((char*)(image_addr + page_size),
 					PATCHED_KERNEL_MAGIC,
@@ -2221,10 +2301,14 @@ int boot_linux_from_mmc(void)
 	memmove((void*) hdr->kernel_addr, kernel_start_addr, kernel_size);
 	memmove((void*) hdr->ramdisk_addr, (char *)(image_addr + page_size + kernel_actual), hdr->ramdisk_size);
 
-	if (boot_into_recovery && !device.is_unlocked && !device.is_tampered)
+	if (!IS_ENABLED(LK2ND_BULLHEAD_DUALBOOT) && boot_into_recovery &&
+	    !device.is_unlocked && !device.is_tampered)
 		target_load_ssd_keystore();
 
+#undef READ_BOOT_IMAGE
+#if !LK2ND_BULLHEAD_DUALBOOT
 unified_boot:
+#endif
 
 	boot_linux((void *)hdr->kernel_addr, (void *)hdr->tags_addr,
 		   (const char *)hdr->cmdline, board_machtype(),
@@ -2233,6 +2317,45 @@ unified_boot:
 
 	return 0;
 }
+
+#if LK2ND_BULLHEAD_DUALBOOT
+static int bullhead_disk_read(void *ctx, uint64_t address, void *buffer, size_t length)
+{
+	return mmc_read(address, buffer, length);
+}
+
+int boot_linux_from_mmc(void)
+{
+	int index = partition_get_index("boot");
+	struct boot_region region = {
+		.base = partition_get_offset(index),
+		.size = partition_get_size(index),
+		.block_size = mmc_get_device_blocksize(),
+		.read = bullhead_disk_read,
+	};
+	const struct readonly_source source = { boot_region_read, &region };
+	const bool linux_requested = bullhead_boot_menu();
+	void *scratch = target_get_scratch_address();
+	unsigned scratch_size = target_get_max_flash_size();
+	unsigned capacity = 0;
+	struct boot_result selected;
+
+	bullhead_show_starting(linux_requested);
+	if (linux_requested && page_size == DESCRIPTOR_BYTES && scratch_size > page_size &&
+	    !check_aboot_addr_range_overlap((uintptr_t)scratch, scratch_size))
+		capacity = scratch_size - page_size;
+	selected = select_boot(&source, linux_requested, scratch, capacity);
+	dprintf(INFO, "Bullhead boot choice %d (reason %d, offset %#x, length %#x)\n",
+		selected.choice, selected.reason, selected.offset, selected.length);
+	if (selected.choice == DUALBOOT_UNBOOTABLE)
+		return -1;
+	if (linux_requested && selected.choice == DUALBOOT_ANDROID)
+		bullhead_show_android_fallback();
+
+	/* Linux I/O failures have already been handled during selection. */
+	return boot_linux_from_mmc_image(&region, &selected);
+}
+#endif
 
 int boot_linux_from_flash(void)
 {
@@ -5490,6 +5613,22 @@ void aboot_fastboot_register_commands(void)
 
 void aboot_init(const struct app_descriptor *app)
 {
+#if LK2ND_BULLHEAD_DUALBOOT
+	if (!target_is_emmc_boot() || !platform_boot_dev_isemmc()) {
+		dprintf(CRITICAL, "Bullhead dual boot requires eMMC\n");
+		return;
+	}
+
+	/* Keep lk2nd's DT/ATAG and command-line handoff support. */
+	lk2nd_init();
+	page_size = DESCRIPTOR_BYTES;
+	page_mask = page_size - 1;
+	mmc_blocksize = mmc_get_device_blocksize();
+	mmc_blocksize_mask = mmc_blocksize - 1;
+	device.is_unlocked = true; /* Existing lk2nd standalone policy. */
+	if (boot_linux_from_mmc())
+		dprintf(CRITICAL, "Bullhead dual boot could not load a boot image\n");
+#else
 	unsigned reboot_mode = 0;
 	int boot_err_type = 0;
 	int boot_slot = INVALID;
@@ -5745,6 +5884,7 @@ fastboot:
 #if FBCON_DISPLAY_MSG || WITH_LK2ND_DEVICE_MENU
 	display_fastboot_menu();
 #endif
+#endif /* LK2ND_BULLHEAD_DUALBOOT */
 }
 
 uint32_t get_page_size(void)
